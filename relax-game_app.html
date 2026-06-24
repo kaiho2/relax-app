@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>雨夜星空 · 静心连线</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none; /* 禁用iOS长按选择 */
+            -webkit-touch-callout: none; /* 禁用系统默认菜单 */
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #0b0f19, #111827, #1e1b4b);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* 解决手机端橡皮筋回弹效果 */
+            position: fixed; 
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* 顶部控制栏 */
+        .control-panel {
+            position: absolute;
+            top: calc(20px + env(safe-area-inset-top)); /* 适配刘海屏 */
+            z-index: 10;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: rgba(255, 255, 255, 0.9);
+            padding: 10px 20px; /* 增大手机端点击区域 */
+            border-radius: 24px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            backdrop-filter: blur(5px);
+            -webkit-backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+        }
+
+        /* 呼吸提示层 */
+        .center-ui {
+            position: relative;
+            z-index: 2;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .breath-text {
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 1.2rem;
+            letter-spacing: 4px;
+            animation: breathe 8s infinite ease-in-out;
+        }
+
+        .hint {
+            margin-top: 15px;
+            color: rgba(255, 255, 255, 0.25);
+            font-size: 0.85rem;
+            letter-spacing: 1px;
+        }
+
+        @keyframes breathe {
+            0%, 100% { transform: scale(1); opacity: 0.2; }
+            50% { transform: scale(1.1); opacity: 0.6; color: #93c5fd; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="control-panel">
+        <button class="btn" id="audio-btn">🎵 开启雨声白噪音</button>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <div class="center-ui">
+        <div class="breath-text" id="breath-hint">听雨，连线，静心</div>
+        <p class="hint">手指划过繁星，编织你的星座</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const audioBtn = document.getElementById('audio-btn');
+        const breathHint = document.getElementById('breath-hint');
+
+        let audioCtx = null;
+        let isPlayingRain = false;
+        let rainNode = null;
+
+        // 1. 响应式画布
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        // 针对手机端横竖屏切换和键盘弹出的双重保险
+        window.addEventListener('orientationchange', () => {
+            setTimeout(resizeCanvas, 200);
+        });
+        resizeCanvas();
+
+        // 2. 呼吸文字逻辑
+        setInterval(() => {
+            const time = new Date().getTime() % 8000;
+            breathHint.innerText = time < 4000 ? "缓缓吸气..." : "静静呼气...";
+        }, 100);
+
+        // 3. 纯代码生成柔和雨声 (Web Audio API)
+        function createRainSound() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            const bufferSize = 2 * audioCtx.sampleRate;
+            const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            
+            let b0, b1, b2, b3, b4, b5, b6;
+            b0 = b1 = b2 = b3 = b4 = b5 = b6 = 0.0;
+            
+            for (let i = 0; i < bufferSize; i++) {
+                const white = Math.random() * 2 - 1;
+                b0 = 0.99886 * b0 + white * 0.0555179;
+                b1 = 0.99332 * b1 + white * 0.0750759;
+                b2 = 0.96900 * b2 + white * 0.1538520;
+                b3 = 0.86650 * b3 + white * 0.3104856;
+                b4 = 0.55000 * b4 + white * 0.5329522;
+                b5 = -0.7616 * b5 - white * 0.0168980;
+                output[i] = b0 + b1 + b2 + b3 + b4 + b5 + white * 0.5362;
+                output[i] *= 0.11;
+                b6 = white * 0.115926;
+            }
+
+            const noise = audioCtx.createBufferSource();
+            noise.buffer = noiseBuffer;
+            noise.loop = true;
+
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 1100; // 稍稍调闷一点，更适合手机扬声器
+
+            const gainNode = audioCtx.createGain();
+            gainNode.gain.value = 0.15;
+
+            noise.connect(filter);
+            filter.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            return noise;
+        }
+
+        function playChime(freq) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            
+            gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 1.2);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 1.2);
+        }
+
+        audioBtn.addEventListener('click', () => {
+            if (!isPlayingRain) {
+                try {
+                    if (audioCtx && audioCtx.state === 'suspended') {
+                        audioCtx.resume();
+                    }
+                    rainNode = createRainSound();
+                    rainNode.start();
+                    isPlayingRain = true;
+                    audioBtn.innerText = "🎵 暂停雨声";
+                } catch (e) { console.error(e); }
+            } else {
+                if (rainNode) rainNode.stop();
+                isPlayingRain = false;
+                audioBtn.innerText = "🎵 开启雨声白噪音";
+            }
+        });
+
+        // 4. 连线消除核心逻辑
+        class StarNode {
+            constructor() {
+                this.reset();
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+            }
+
+            reset() {
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                // 手机屏幕较小，适当减小星星尺寸
+                this.size = Math.random() * 2 + 2;
+                this.baseAlpha = Math.random() * 0.4 + 0.3;
+                this.alpha = this.baseAlpha;
+                this.color = `hsla(${Math.random() * 40 + 190}, 80%, 80%, `;
+                this.isTargeted = false;
+                this.scale = 1;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size * this.scale, 0, Math.PI * 2);
+                ctx.fillStyle = this.color + this.alpha + ')';
+                if (this.isTargeted) {
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#93c5fd';
+                }
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // 手机屏幕密度不同，根据屏幕大小动态调整初始星星数量
+        const starCount = Math.min(35, Math.floor((window.innerWidth * window.innerHeight) / 15000));
+        const stars = Array.from({ length: starCount }, () => new StarNode());
+        let activePath = [];
+
+        function handleMove(clientX, clientY) {
+            stars.forEach(star => {
+                if (!star.isTargeted) {
+                    const dist = Math.hypot(star.x - clientX, star.y - clientY);
+                    // 手机上触控范围适当调大到 45px，更易操作
+                    if (dist < 45) {
+                        star.isTargeted = true;
+                        star.alpha = 1;
+                        star.scale = 1.6;
+                        activePath.push(star);
+                        
+                        const baseFreq = 220 + (activePath.length * 60);
+                        playChime(Math.min(baseFreq, 900));
+
+                        if (activePath.length >= 4) {
+                            setTimeout(() => {
+                                activePath.forEach(s => s.reset());
+                                activePath = [];
+                            }, 250);
+                        }
+                    }
+                }
+            });
+        }
+
+        // 兼容鼠标与触摸屏
+        window.addEventListener('mousemove', (e) => handleMove(e.clientX, e.clientY));
+        window.addEventListener('touchmove', (e) => {
+            if(e.touches[0]) handleMove(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+
+        // 触摸抬起时重置连线
+        const resetPath = () => {
+            stars.forEach(s => { s.isTargeted = false; s.alpha = s.baseAlpha; s.scale = 1; });
+            activePath = [];
+        };
+        window.addEventListener('mouseup', resetPath);
+        window.addEventListener('touchend', resetPath);
+
+        // 5. 动画循环
+        function animate() {
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.2)'; 
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (activePath.length > 0) {
+                ctx.beginPath();
+                ctx.moveTo(activePath[0].x, activePath[0].y);
+                for (let i = 1; i < activePath.length; i++) {
+                    ctx.lineTo(activePath[i].x, activePath[i].y);
+                }
+                ctx.strokeStyle = 'rgba(147, 197, 253, 0.5)';
+                ctx.lineWidth = 2.5;
+                ctx.setLineDash([4, 4]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            stars.forEach(star => {
+                if (!star.isTargeted) {
+                    star.alpha = star.baseAlpha + Math.sin(Date.now() * 0.002 + star.x) * 0.15;
+                }
+                star.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+
+        // 阻止手机端下拉刷新的默认行为
+        window.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 1) return;
+            e.preventDefault();
+        }, { passive: false });
+    </script>
+</body>
+</html>
